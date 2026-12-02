@@ -1207,6 +1207,15 @@ struct PgConnection(Movable):
         conn._tcp.connect(params.host, params.port)
         if params.sslmode == "require" or params.sslmode == "verify-full":
             var cas = load_system_ca_bundle()
+            # SSLRequest (length 8, code 80877103); the server answers one byte,
+            # 'S' to go on with a TLS handshake or 'N' if it has no SSL.
+            var ssl_request = List[UInt8]()
+            for b in [0, 0, 0, 8, 4, 210, 22, 47]:
+                ssl_request.append(UInt8(b))
+            _ = conn._tcp.send_bytes(ssl_request)
+            var answer = conn._tcp.recv_bytes_exact(1)
+            if answer[0] != 83:
+                raise Error("pg: the server does not support SSL (sslmode=" + params.sslmode + ")")
             conn._tls = TlsSocket(conn._tcp.detach())
             conn._tls.connect(params.host, cas)
             conn._use_tls = True

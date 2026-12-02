@@ -6,9 +6,10 @@ version = "0.1.0"
 
 [tasks]
 init-db = "bash -c 'if [ ! -d .pgdata ]; then initdb -D .pgdata --no-locale --encoding=UTF8 && echo \"unix_socket_directories = '.'\" >> .pgdata/postgresql.conf && echo \"port = 15432\" >> .pgdata/postgresql.conf; fi'"
-start-db = { cmd = "bash -c 'pg_isready -h localhost -p 15432 2>/dev/null || (pg_ctl -D .pgdata -l .pgdata/logfile start -o \"-k $(pwd)\" && sleep 2) && (psql -h localhost -p 15432 -lqt 2>/dev/null | grep -qw mojo_test || createdb -h localhost -p 15432 mojo_test)'", depends-on = ["init-db"] }
+init-certs = "bash gen_test_certs.sh"
+start-db = { cmd = "bash -c 'pg_isready -h localhost -p 15432 2>/dev/null || (pg_ctl -D .pgdata -l .pgdata/logfile start -o \"-k $(pwd) -c ssl=on -c ssl_cert_file=$(pwd)/.pgcerts/server.pem -c ssl_key_file=$(pwd)/.pgcerts/server.key\" && sleep 2) && (psql -h localhost -p 15432 -lqt 2>/dev/null | grep -qw mojo_test || createdb -h localhost -p 15432 mojo_test)'", depends-on = ["init-db", "init-certs"] }
 stop-db = "pg_ctl -D .pgdata stop 2>/dev/null; true"
-test = { cmd = "bash -c 'bash build_and_run.sh test_pg.mojo; RET=$?; exit $RET'", depends-on = ["start-db"] }
+test = { cmd = "bash -c 'python fake_nossl_server.py & FAKE=$!; SSL_CERT_FILE=$(pwd)/.pgcerts/ca.pem bash build_and_run.sh test_pg.mojo; RET=$?; kill $FAKE 2>/dev/null; exit $RET'", depends-on = ["start-db"] }
 format = "mblack pg.mojo test_pg.mojo"
 
 test-std-compat = "bash build_and_run.sh test_std_compat.mojo"
