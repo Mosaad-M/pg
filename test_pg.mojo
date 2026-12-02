@@ -297,18 +297,42 @@ def _hex_encode_test(data: List[UInt8]) -> String:
     return String(unsafe_from_utf8=out)
 
 
-def test_sslmode_parsed() raises:
-    """Verify sslmode=require triggers TLS code path; fails on non-TLS server."""
-    var got_error = False
+def test_sslmode_require_connects_over_tls() raises:
+    """sslmode=require does the SSLRequest exchange and a TLS handshake that
+    verifies the server certificate (the test CA is passed in SSL_CERT_FILE)."""
+    var conn = PgConnection.connect(CONNINFO + " sslmode=require")
+    var r = conn.exec("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+    assert_eq(r.get_value(0, 0), "t", "backend reports an SSL connection")
+    # 3000 rows of 100 bytes: several TLS records, then another query on the same connection
+    var big = conn.exec("SELECT repeat('x', 100) AS s, generate_series(1, 3000) AS n")
+    assert_eq(String(big.num_rows()), "3000", "rows")
+    assert_eq(big.get_value(2999, 1), "3000", "last row")
+    var after = conn.exec("SELECT 'after'")
+    assert_eq(after.get_value(0, 0), "after", "query after the large result")
+    conn.close()
+
+
+def test_sslmode_require_fails_without_server_ssl() raises:
+    """A server that answers the SSLRequest with 'N' is an error, not a fall
+    back to plain text (fake_nossl_server.py, port 15434)."""
+    var message = String("")
     try:
-        var conn = PgConnection.connect(
-            "host=localhost port=15432 dbname=mojo_test sslmode=require"
-        )
+        var conn = PgConnection.connect("host=127.0.0.1 port=15434 dbname=mojo_test sslmode=require")
         conn.close()
     except e:
-        # Expected: TLS handshake fails because local test DB has no TLS cert.
-        got_error = True
-    assert_true(got_error, "sslmode=require should fail on non-TLS server")
+        message = String(e)
+    assert_true("does not support SSL" in message, "expected 'does not support SSL', got '" + message + "'")
+
+
+def test_sslmode_verifies_the_server_name() raises:
+    """The test certificate is for localhost: connecting as 127.0.0.1 must fail."""
+    var failed = False
+    try:
+        var conn = PgConnection.connect("host=127.0.0.1 port=15432 dbname=mojo_test sslmode=verify-full")
+        conn.close()
+    except e:
+        failed = True
+    assert_true(failed, "a certificate for another name must be rejected")
 
 
 def test_exec_pipeline() raises:
@@ -415,7 +439,9 @@ def main() raises:
     run_test[test_bad_query]("bad query", passed, failed)
     run_test[test_multi_row_query]("multi-row query", passed, failed)
     run_test[test_data_types]("data types", passed, failed)
-    run_test[test_sslmode_parsed]("sslmode parsed", passed, failed)
+    run_test[test_sslmode_require_connects_over_tls]("sslmode=require connects over TLS", passed, failed)
+    run_test[test_sslmode_require_fails_without_server_ssl]("sslmode=require without server SSL fails", passed, failed)
+    run_test[test_sslmode_verifies_the_server_name]("sslmode verifies the server name", passed, failed)
     run_test[test_exec_params]("exec_params", passed, failed)
     run_test[test_sha256_vectors]("sha256 vectors", passed, failed)
     run_test[test_b64_roundtrip]("b64 roundtrip", passed, failed)
